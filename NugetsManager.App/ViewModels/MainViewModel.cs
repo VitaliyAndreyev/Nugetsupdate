@@ -298,6 +298,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return;
       }
 
+      RefreshProjectVersionsFromDisk();
       var sources = ActiveNuGetSources();
       var log = new StringBuilder();
       log.AppendLine("NuGet sources:");
@@ -313,10 +314,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
       }
       await Task.Yield();
 
-      var checkResults = await RunWithConcurrencyAsync(Projects.ToList(), MaxConcurrentProjects, async project =>
+      await RunWithConcurrencyAsync(Projects.ToList(), MaxConcurrentProjects, async project =>
       {
         var projectLog = new StringBuilder();
         project.WorkflowStatus = "Working";
+        AppendLog("Project check started", project.Name);
         await Task.Yield();
 
         foreach (var existingUpdate in project.PackageUpdates)
@@ -352,13 +354,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
           projectLog.AppendLine($"  {exception.Message}");
         }
 
-        return projectLog.ToString();
+        AppendLog(
+            project.WorkflowStatus == "Completed" ? "Project check completed" : "Project check failed",
+            projectLog.ToString().TrimEnd());
+        return project.PackageUpdates.Count;
       });
-
-      foreach (var projectLog in checkResults)
-      {
-        log.Append(projectLog);
-      }
 
       RefreshPackageGrid();
       RefreshSolutionPackageTargets();
@@ -372,79 +372,91 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
   private async Task ApplyUpdatesAsync()
   {
+    var refreshUpdatesAfterApply = false;
     await RunStageAsync("Applying selected package versions...", async () =>
     {
       var sources = ActiveNuGetSources();
       var log = new StringBuilder();
       var projectsToUpdate = Projects
-          .Where(project => project.PackageUpdates.Any(update => update.IsSelected && update.CanApply))
+          .Select(project => new ProjectUpdateWorkItem(
+              project,
+              project.PackageUpdates.Where(update => update.IsSelected && update.CanApply).ToList()))
+          .Where(workItem => workItem.PackageUpdates.Count > 0)
           .ToList();
 
       foreach (var project in Projects)
       {
-        project.WorkflowStatus = projectsToUpdate.Contains(project) ? "Pending" : string.Empty;
+        project.WorkflowStatus = projectsToUpdate.Any(workItem => ReferenceEquals(workItem.Project, project)) ? "Pending" : string.Empty;
       }
       await Task.Yield();
 
-      var applyResults = await RunWithConcurrencyAsync(projectsToUpdate, MaxConcurrentProjects, async project =>
+      foreach (var workItem in projectsToUpdate)
       {
-        var projectLog = new StringBuilder();
-        var appliedCount = 0;
-        project.WorkflowStatus = "Working";
-        await Task.Yield();
-
-        try
+        foreach (var update in workItem.PackageUpdates)
         {
-          foreach (var update in project.PackageUpdates.Where(update => update.IsSelected && update.CanApply))
+          log.AppendLine($"{workItem.Project.Name}: {update.PackageName} -> {update.TargetVersion}");
+        }
+      }
+
+      var transactionUpdates = projectsToUpdate
+          .Select(workItem => (workItem.Project, (IReadOnlyList<PackageUpdate>)workItem.PackageUpdates))
+          .ToList();
+      var result = await _nugetUpdateService.ApplySolutionUpdatesAsync(
+          SolutionPath,
+          transactionUpdates,
+          sources,
+          MaxConcurrentProjects,
+          (project, status, projectResult) =>
           {
-            projectLog.AppendLine($"{project.Name}: {update.PackageName} -> {update.TargetVersion}");
-            var result = await _nugetUpdateService.ApplyUpdateAsync(project, update, sources);
-            if (!result.Succeeded)
+            project.WorkflowStatus = status;
+            switch (status)
             {
-              projectLog.AppendLine($"{project.Name}: {update.PackageName} -> {update.TargetVersion} failed");
-              projectLog.AppendLine(FormatProcessResult(result));
-              throw new InvalidOperationException(result.Error.Length > 0 ? result.Error : result.Output);
+              case "Working":
+                AppendLog("Apply project started", project.Name);
+                break;
+              case "Completed":
+                AppendLog(
+                    "Project package changes staged",
+                    $"{project.Name}{Environment.NewLine}Exit code: {projectResult?.ExitCode ?? 0}");
+                break;
+              case "Failed":
+                AppendLog(
+                    "Apply project failed",
+                    $"{project.Name}{Environment.NewLine}{(projectResult is null ? "Unknown error." : FormatProcessResult(projectResult))}");
+                break;
             }
+          });
+      log.AppendLine(FormatProcessResult(result));
 
-            appliedCount++;
-          }
-
-          project.WorkflowStatus = "Completed";
-          return new ProjectApplyResult(project.Name, appliedCount, projectLog.ToString(), null);
-        }
-        catch (Exception exception)
+      if (!result.Succeeded)
+      {
+        foreach (var workItem in projectsToUpdate)
         {
-          project.WorkflowStatus = "Failed";
-          projectLog.AppendLine($"{project.Name}: apply failed");
-          projectLog.AppendLine($"  {exception.Message}");
-          return new ProjectApplyResult(project.Name, appliedCount, projectLog.ToString(), exception.Message);
+          workItem.Project.WorkflowStatus = "Failed";
         }
-      });
 
-      foreach (var result in applyResults)
-      {
-        log.Append(result.Log);
+        log.AppendLine();
+        log.AppendLine("Applied package updates: 0 (transaction rolled back)");
+        AppendLog("Apply versions completed with errors", log.ToString().TrimEnd());
+        throw new InvalidOperationException(result.Error.Length > 0 ? result.Error : result.Output);
       }
 
-      var appliedCount = applyResults.Sum(result => result.AppliedCount);
-      if (appliedCount == 0)
+      foreach (var workItem in projectsToUpdate)
       {
-        log.AppendLine("No selected package updates to apply.");
+        workItem.Project.WorkflowStatus = "Completed";
       }
 
+      var appliedCount = projectsToUpdate.Sum(workItem => workItem.PackageUpdates.Count);
       log.AppendLine();
       log.AppendLine($"Applied package updates: {appliedCount}");
-      var failedProjects = applyResults.Where(result => result.Error is not null).ToList();
-      if (failedProjects.Count > 0)
-      {
-        log.AppendLine($"Failed projects: {failedProjects.Count}");
-        log.AppendLine(string.Join(Environment.NewLine, failedProjects.Select(result => $"- {result.ProjectName}: {result.Error}")));
-        AppendLog("Apply versions completed with errors", log.ToString().TrimEnd());
-        throw new InvalidOperationException($"Package updates failed for {failedProjects.Count} project(s).");
-      }
-
       AppendLog("Apply versions completed", log.ToString().TrimEnd());
+      refreshUpdatesAfterApply = true;
     });
+
+    if (refreshUpdatesAfterApply)
+    {
+      await CheckUpdatesAsync();
+    }
   }
 
   private async Task BuildAsync()
@@ -867,6 +879,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
           .Distinct(StringComparer.OrdinalIgnoreCase)
           .ToList();
 
+  private void RefreshProjectVersionsFromDisk()
+  {
+    foreach (var project in Projects)
+    {
+      project.ProjectVersion = _projectVersionService.ReadVersion(project);
+    }
+
+    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProjectVersion)));
+    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SolutionVersion)));
+  }
+
   private string ResolveInitialVersion()
   {
     var versions = Projects
@@ -940,11 +963,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     builder.AppendLine(value.TrimEnd());
   }
 
-  private sealed record ProjectApplyResult(
-      string ProjectName,
-      int AppliedCount,
-      string Log,
-      string? Error);
+  private sealed record ProjectUpdateWorkItem(
+      ProjectNode Project,
+      IReadOnlyList<PackageUpdate> PackageUpdates);
 
   private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
   {
