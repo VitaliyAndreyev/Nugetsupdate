@@ -32,11 +32,16 @@ public partial class MainWindow : Window
     window.ShowDialog();
   }
 
-  private void WorkflowLog_TextChanged(object sender, TextChangedEventArgs e)
+  private void WorkflowLog_ScrollChanged(object sender, ScrollChangedEventArgs e)
   {
-    if (sender is TextBox textBox)
+    if (sender is not ListBox listBox)
     {
-      textBox.ScrollToEnd();
+      return;
+    }
+
+    if (e.ExtentHeightChange != 0 && listBox.Items.Count > 0)
+    {
+      listBox.ScrollIntoView(listBox.Items[listBox.Items.Count - 1]);
     }
   }
 

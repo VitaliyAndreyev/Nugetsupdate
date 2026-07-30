@@ -470,21 +470,36 @@
                         BorderBrush="#E2E8F0"
                         BorderThickness="1"
                         Padding="8">
-                    <TextBox Text="{Binding WorkflowLog, Mode=OneWay}"
-                             TextChanged="WorkflowLog_TextChanged"
-                             IsReadOnly="True"
+                    <ListBox x:Name="WorkflowLogList"
+                             ItemsSource="{Binding WorkflowLogLines}"
                              BorderThickness="0"
+                             Padding="0"
                              Background="Transparent"
                              Foreground="#3C4656"
-                             FontFamily="Consolas"
+                             FontFamily="Segoe UI"
                              FontSize="12"
-                             AcceptsReturn="True"
-                             AcceptsTab="True"
-                             TextWrapping="NoWrap"
-                             VerticalContentAlignment="Top"
-                             HorizontalContentAlignment="Left"
-                             VerticalScrollBarVisibility="Auto"
-                             HorizontalScrollBarVisibility="Auto" />
+                             SelectionMode="Single"
+                             ScrollViewer.CanContentScroll="True"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.ScrollChanged="WorkflowLog_ScrollChanged"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="4,3" />
+                                <Setter Property="Margin" Value="0,0,0,2" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Top" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                 </Border>
             </Grid>
         </Border>

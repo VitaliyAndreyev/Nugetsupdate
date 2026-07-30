@@ -24,7 +24,7 @@ Project Manager ist eine WPF-Desktopanwendung für Windows, die den typischen Re
 - Restore und Release-Build der Solution über die konfigurierte `MSBuild.exe`;
 - Ausführung von `git add`, Erstellung eines Commits und Push der aktuellen Branch;
 - Erstellung eines Git-Tags anhand eines konfigurierbaren Musters wie `v_{version}` und Push nach `origin`;
-- Workflow-Protokoll mit Befehlsausgaben, Exitcodes und Fehlermeldungen;
+- kompaktes, virtualisiertes Workflow-Protokoll in der Oberfläche und vollständige Diagnoseausgaben in einer separaten Sitzungsdatei;
 - grafische Projektstatus `Pending`, `Working`, `Completed` und `Failed` während der Prüfung und Anwendung von Versionen;
 - veränderbare Aufteilung zwischen Projektliste und Pakettabelle;
 - persistente Speicherung des MSBuild-Pfads und der NuGet-Quellen.
@@ -78,6 +78,16 @@ Die Einstellungen werden im Profil des aktuellen Windows-Benutzers gespeichert:
 %APPDATA%\ProjectManager\nuget-sources.json
 ```
 
+Vollständige Befehlsausgaben, Exitcodes und Fehlermeldungen werden pro Anwendungssitzung im Ordner `Proto` gespeichert. Im Entwicklungsbetrieb liegt der Ordner neben `bin`:
+
+```text
+<Projektverzeichnis>\Proto
+```
+
+Bei einer veröffentlichten Anwendung ohne `bin`-Verzeichnis liegt `Proto` eine Ebene oberhalb des EXE-Verzeichnisses. Falls dieser Ort nicht beschreibbar ist, wird `%LOCALAPPDATA%\NugetsManager\Proto` verwendet.
+
+Die Oberfläche zeigt nur die wichtigsten, kompakt zusammengefassten Statusmeldungen und hält maximal 2.000 Einträge vor. Die virtualisierte Logliste springt bei neuen Meldungen automatisch zum aktuellsten Eintrag und wird beim Wechsel des ausgewählten Projekts geleert.
+
 Der voreingestellte MSBuild-Pfad lautet:
 
 ```text
@@ -96,11 +106,15 @@ Die Anwendung führt für jedes Projekt folgende Schritte aus:
 4. Prerelease-Versionen ausschließen, einschließlich Versionen mit einem `-`-Suffix oder `alpha`;
 5. die ersten beiden numerischen Komponenten einzeln vergleichen und bei unterschiedlich langen Versionsnummern die restlichen Komponenten als eine Zahl ohne Punkte behandeln. Daher ist `2310.0.4.12` neuer als `221.10105.1` und `231.1.2.37` neuer als `231.1.17`;
 6. standardmäßig die neueste stabile Version vorschlagen und die vollständige verfügbare stabile Historie, einschließlich älterer Versionen, in der Liste **Target** anbieten;
-7. das gewählte Ziel mit `dotnet add <project> package <name> --version <version>` anwenden.
+7. alle gewählten Ziele mit `dotnet add <project> package <name> --version <version> --no-restore` anwenden, wobei höchstens zwei Projekte gleichzeitig bearbeitet werden;
+8. nach dem Schreiben aller ausgewählten Projekte genau einen Restore der gesamten Solution ausführen, damit voneinander abhängige Projekte einen konsistenten Versionsstand sehen;
+9. bei einem Fehler alle ausgewählten Projektdateien sowie eine eventuell verwendete `Directory.Packages.props` aus Sicherungen wiederherstellen und anschließend den ursprünglichen Solution-Zustand restoren.
+
+Vor jeder Prüfung liest die Anwendung die Projektversionen erneut aus den Projektdateien. Nach einer erfolgreichen Anwendung der Paketversionen wird die Prüfung automatisch wiederholt, damit **Current**, Paketziele und Projektzähler ohne erneutes Öffnen der Solution den tatsächlichen Zustand anzeigen. Projektstatus und Workflow-Log werden beim Start und Abschluss jedes einzelnen Prüf- beziehungsweise Schreibvorgangs sofort aktualisiert.
 
 Ohne konfigurierte oder erreichbare NuGet-Quellen kann die Anwendung keine verfügbaren Versionen ermitteln. Private Feeds müssen ohne interaktive Anmeldung erreichbar oder bereits in der Umgebung authentifiziert sein.
 
-Wird eine Version unterhalb der installierten Version gewählt, führt die Anwendung ein Downgrade aus. Dies funktioniert sowohl für eine einzelne Projektzeile als auch über **Package targets...** für alle referenzierenden Projekte. Die Kompatibilität wird erst durch den anschließenden Restore beziehungsweise Build geprüft; eine automatische Kompatibilitätsanalyse vor der Änderung findet nicht statt.
+Wird eine Version unterhalb der installierten Version gewählt, führt die Anwendung ein Downgrade aus. Dies funktioniert sowohl für eine einzelne Projektzeile als auch über **Package targets...** für alle referenzierenden Projekte. Die Kompatibilität wird durch den gemeinsamen Solution-Restore und den anschließenden Build geprüft; eine automatische Kompatibilitätsanalyse vor der Änderung findet nicht statt.
 
 ### Git-Operationen
 
@@ -176,7 +190,7 @@ Project Manager is a Windows desktop WPF application that brings the typical rel
 - restores packages and builds the solution in Release mode using the configured `MSBuild.exe`;
 - stages all changes, creates a Git commit, and pushes the current branch;
 - creates a Git tag from a configurable pattern such as `v_{version}` and pushes it to `origin`;
-- provides a workflow log containing command output, exit codes, and error messages;
+- provides a compact virtualized workflow log in the UI and writes complete diagnostic output to a separate session file;
 - shows color-coded `Pending`, `Working`, `Completed`, and `Failed` badges beside projects while checking or applying versions;
 - persists the MSBuild path and NuGet source list between application sessions.
 
@@ -229,6 +243,16 @@ Settings are stored in the current Windows user profile:
 %APPDATA%\ProjectManager\nuget-sources.json
 ```
 
+Complete command output, exit codes, and error messages are written to one file per application session in the `Proto` folder. During development, the folder is created next to `bin`:
+
+```text
+<project directory>\Proto
+```
+
+For a published application without a `bin` directory, `Proto` is created one level above the EXE directory. If that location is not writable, `%LOCALAPPDATA%\NugetsManager\Proto` is used.
+
+The UI shows only the most important compact status summaries and retains at most 2,000 entries. The virtualized log list automatically follows the latest message and is cleared when the selected project changes.
+
 The default MSBuild path is:
 
 ```text
@@ -247,11 +271,15 @@ For every project, the application:
 4. excludes prerelease versions, including any version containing a `-` suffix or `alpha`;
 5. compares the first two numeric components independently and, for differently sized versions, treats the remaining components as one number without dots (therefore `2310.0.4.12` is newer than `221.10105.1`, while `231.1.2.37` is newer than `231.1.17`);
 6. proposes the latest stable version by default and adds the complete available stable history, including older versions, to the **Target** list;
-7. applies the selected target with `dotnet add <project> package <name> --version <version>`.
+7. applies all selected targets with `dotnet add <project> package <name> --version <version> --no-restore`, processing no more than two projects concurrently;
+8. restores the complete solution once after every selected project has been written, so project-reference dependencies observe one consistent package state;
+9. if any step fails, restores all selected project files and any shared `Directory.Packages.props` from backup, then restores the original solution state.
+
+Before every check, the application reloads project versions from the project files. After package versions are applied successfully, it automatically repeats the check so **Current**, package targets, and project counts show the actual state without reopening the solution. Project status and the workflow log are updated immediately when each individual check or write operation starts and finishes.
 
 The application cannot determine new versions when no NuGet sources are configured or when the configured sources are unavailable. Private feeds must either be accessible without interactive authentication or already be authenticated in the environment.
 
-Selecting a version below the installed version performs a downgrade. Downgrades are supported for an individual project row and through **Package targets...** for every project referencing the selected package. Compatibility is validated by the subsequent restore/build; the application does not analyze compatibility before applying the version.
+Selecting a version below the installed version performs a downgrade. Downgrades are supported for an individual project row and through **Package targets...** for every project referencing the selected package. Compatibility is validated by the shared solution restore and subsequent build; the application does not analyze compatibility before applying the version.
 
 ### Git operations
 
