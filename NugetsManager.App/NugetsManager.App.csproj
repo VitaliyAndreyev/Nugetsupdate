@@ -9,4 +9,11 @@
     <Version>1.0.0.1</Version>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Remove="Proto\**" />
+    <EmbeddedResource Remove="Proto\**" />
+    <None Remove="Proto\**" />
+    <Page Remove="Proto\**" />
+  </ItemGroup>
+
 </Project>
