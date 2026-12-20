@@ -1,0 +1,14 @@
+{
+  "name": "nugets-manager-ui",
+  "private": true,
+  "scripts": {
+    "build": "tsc && esbuild Client/main.tsx --bundle --minify --outfile=obj/client/app.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "preact": "11.3.0"
+  }
+}

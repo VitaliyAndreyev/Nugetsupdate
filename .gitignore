@@ -5,3 +5,4 @@ obj/
 *.suo
 TestResults/
 /NugetsManager.App/Proto
+node_modules/

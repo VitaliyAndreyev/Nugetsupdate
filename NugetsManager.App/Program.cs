@@ -22,6 +22,7 @@ internal sealed class DesktopWindow : Form, IFilePicker
 {
     private readonly WebView2 browser = new() { Dock = DockStyle.Fill };
     private readonly WebApplication server;
+    private readonly WorkspaceApi workspace;
     private readonly CancellationTokenSource lifetime = new();
 
     public DesktopWindow(IFilePicker? picker = null)
@@ -37,11 +38,10 @@ internal sealed class DesktopWindow : Form, IFilePicker
             ContentRootPath = AppContext.BaseDirectory
         });
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
-        builder.WebHost.UseStaticWebAssets();
+
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
-        builder.Services.AddRazorComponents().AddInteractiveServerComponents();
-        builder.Services.AddScoped<MainViewModel>();
-        builder.Services.AddSingleton<IFilePicker>(picker ?? this);
+
+        workspace = new WorkspaceApi(new MainViewModel(), picker ?? this);
         server = builder.Build();
     }
 
@@ -50,7 +50,7 @@ internal sealed class DesktopWindow : Form, IFilePicker
         base.OnShown(e);
         try
         {
-            // A fresh capability per window protects HTTP and SignalR alike.
+            // A fresh capability per window protects the page and local API.
             var path = "/" + Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             server.UsePathBase(path);
             server.Use(async (context, next) =>
@@ -64,14 +64,20 @@ internal sealed class DesktopWindow : Form, IFilePicker
                     return;
                 }
                 context.Response.Headers["Referrer-Policy"] = "no-referrer";
+                context.Response.Headers.CacheControl = "no-store";
+                context.Response.Headers.ContentSecurityPolicy = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'";
                 await next();
             });
             server.UseRouting();
-            server.UseAntiforgery();
-            server.MapStaticAssets();
-            server.MapGet("/_framework/blazor.web.js", () =>
-                Results.Stream(typeof(Program).Assembly.GetManifestResourceStream("blazor.web.js")!, "text/javascript"));
-            server.MapRazorComponents<Components.App>().AddInteractiveServerRenderMode();
+            server.MapGet("/", () => Asset("index.html", "text/html"));
+            server.MapGet("/app.css", () => Asset("app.css", "text/css"));
+            server.MapGet("/app.js", () => Asset("app.js", "text/javascript"));
+
+            // Keep the model and its async continuations on the same Windows UI thread.
+            server.MapGet("/api/state", () => InvokeAsync(workspace.State));
+            server.MapGet("/api/progress", () => InvokeAsync(workspace.Progress));
+            server.MapPost("/api/action", (WorkspaceAction action) =>
+                InvokeAsync<IResult>(async _ => await workspace.ExecuteAsync(action), lifetime.Token));
             await server.StartAsync(lifetime.Token);
             var home = server.Urls.Single() + path + "/";
             browser.CreationProperties = new CoreWebView2CreationProperties
@@ -98,6 +104,9 @@ internal sealed class DesktopWindow : Form, IFilePicker
             Close();
         }
     }
+
+    private static IResult Asset(string name, string contentType) =>
+        Results.Stream(typeof(Program).Assembly.GetManifestResourceStream(name)!, contentType);
 
     public Task<string?> PickAsync(bool solution) => InvokeAsync<string?>(() =>
     {

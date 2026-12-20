@@ -6,7 +6,7 @@
 
 ## Deutsch
 
-Project Manager ist eine Blazor-Desktopanwendung für Windows, die den typischen Release-Ablauf einer .NET-Solution in einer Oberfläche zusammenführt. Sie prüft und ändert NuGet-Paketversionen, synchronisiert Projektversionen, baut die Solution und veröffentlicht Änderungen sowie Release-Tags in Git.
+Project Manager ist eine TypeScript-Desktopanwendung für Windows, die den typischen Release-Ablauf einer .NET-Solution in einer Oberfläche zusammenführt. Sie prüft und ändert NuGet-Paketversionen, synchronisiert Projektversionen, baut die Solution und veröffentlicht Änderungen sowie Release-Tags in Git.
 
 ### Funktionen
 
@@ -24,7 +24,7 @@ Project Manager ist eine Blazor-Desktopanwendung für Windows, die den typischen
 - Restore und Release-Build der Solution über die konfigurierte `MSBuild.exe`;
 - Ausführung von `git add`, Erstellung eines Commits und Push der aktuellen Branch;
 - Erstellung eines Git-Tags anhand eines konfigurierbaren Musters wie `v_{version}` und Push nach `origin`;
-- kompaktes, virtualisiertes Workflow-Protokoll in der Oberfläche und vollständige Diagnoseausgaben in einer separaten Sitzungsdatei;
+- kompaktes Workflow-Protokoll in der Oberfläche und vollständige Diagnoseausgaben in einer separaten Sitzungsdatei;
 - grafische Projektstatus `Pending`, `Working`, `Completed` und `Failed` während der Prüfung und Anwendung von Versionen;
 - veränderbare Aufteilung zwischen Projektliste und Pakettabelle;
 - persistente Speicherung des MSBuild-Pfads und der NuGet-Quellen.
@@ -44,6 +44,8 @@ Eine Solution darf gleichzeitig .NET-Framework-Projekte, .NET-Projekte verschied
 Die Projekte müssen `PackageReference` verwenden und mit `dotnet list package` sowie `dotnet add package` kompatibel sein. Das klassische Paketformat `packages.config` wird nicht unterstützt. In der Regel handelt es sich daher um SDK-Style-Projekte; klassische `.csproj`-Dateien können ebenfalls funktionieren, sofern sie `PackageReference` verwenden und mit der `dotnet` CLI kompatibel sind.
 
 ### Build und Start
+
+Für den Build werden Node.js und npm benötigt (getestet mit Node.js 24). MSBuild installiert die Pakete und bündelt TypeScript automatisch. Für den Start der veröffentlichten Anwendung ist Node.js nicht erforderlich.
 
 Im Stammverzeichnis des Repositorys ausführen:
 
@@ -87,7 +89,7 @@ Vollständige Befehlsausgaben, Exitcodes und Fehlermeldungen werden pro Anwendun
 
 Bei einer veröffentlichten Anwendung ohne `bin`-Verzeichnis liegt `Proto` eine Ebene oberhalb des EXE-Verzeichnisses. Falls dieser Ort nicht beschreibbar ist, wird `%LOCALAPPDATA%\NugetsManager\Proto` verwendet.
 
-Die Oberfläche zeigt nur die wichtigsten, kompakt zusammengefassten Statusmeldungen und hält maximal 2.000 Einträge vor. Die virtualisierte Logliste springt bei neuen Meldungen automatisch zum aktuellsten Eintrag und wird beim Wechsel des ausgewählten Projekts geleert.
+Die Oberfläche zeigt nur die wichtigsten, kompakt zusammengefassten Statusmeldungen und hält maximal 2.000 Einträge vor. Die Logliste springt bei neuen Meldungen automatisch zum aktuellsten Eintrag und wird beim Wechsel des ausgewählten Projekts geleert.
 
 Der voreingestellte MSBuild-Pfad lautet:
 
@@ -144,12 +146,13 @@ NugetsManager.sln
     ├── Models          # Modelle für Projekte, Pakete, Einstellungen und Prozessergebnisse
     ├── Services        # Solution-Analyse, NuGet, Versionen, MSBuild, Git und Einstellungen
     ├── ViewModels      # UI-Zustand und Steuerung des Workflows
-    ├── Components      # Blazor / Razor
-    ├── wwwroot         # CSS / JavaScript
+    ├── Components      # C# API / IFilePicker
+    ├── Client          # TypeScript / Preact
+    ├── wwwroot         # HTML / CSS
     └── Program.cs      # WinForms / WebView2 / Kestrel
 ```
 
-Die Anwendung basiert auf .NET 10, Blazor Interactive Server, WebView2 und WinForms.
+Die Anwendung basiert auf .NET 10, ASP.NET Core, TypeScript, Preact, WebView2 und WinForms.
 
 ### Aktuelle Einschränkungen
 
@@ -165,7 +168,7 @@ Die Anwendung basiert auf .NET 10, Blazor Interactive Server, WebView2 und WinFo
 ### Technologien
 
 - C# / .NET 10
-- ASP.NET Core / Blazor / WebView2 / WinForms
+- ASP.NET Core / TypeScript / Preact / WebView2 / WinForms
 - MVVM
 - `dotnet` CLI
 - MSBuild
@@ -175,7 +178,7 @@ Die Anwendung basiert auf .NET 10, Blazor Interactive Server, WebView2 und WinFo
 
 ## English
 
-Project Manager is a Windows desktop application built with Blazor that brings the typical release workflow for a .NET solution into a single interface. It can check and update NuGet packages, synchronize project versions, build the solution, and publish Git changes and release tags.
+Project Manager is a Windows desktop application built with TypeScript and C# that brings the typical release workflow for a .NET solution into a single interface. It can check and update NuGet packages, synchronize project versions, build the solution, and publish Git changes and release tags.
 
 ### Features
 
@@ -192,7 +195,7 @@ Project Manager is a Windows desktop application built with Blazor that brings t
 - restores packages and builds the solution in Release mode using the configured `MSBuild.exe`;
 - stages all changes, creates a Git commit, and pushes the current branch;
 - creates a Git tag from a configurable pattern such as `v_{version}` and pushes it to `origin`;
-- provides a compact virtualized workflow log in the UI and writes complete diagnostic output to a separate session file;
+- provides a compact workflow log in the UI and writes complete diagnostic output to a separate session file;
 - shows color-coded `Pending`, `Working`, `Completed`, and `Failed` badges beside projects while checking or applying versions;
 - persists the MSBuild path and NuGet source list between application sessions.
 
@@ -211,6 +214,8 @@ A single solution may contain .NET Framework projects, .NET projects targeting d
 Projects must use `PackageReference` and be readable by `dotnet list package` and `dotnet add package`. The legacy `packages.config` package-management format is not supported. This normally means SDK-style projects, although traditional `.csproj` files may also work when they use `PackageReference` and are compatible with the `dotnet` CLI.
 
 ### Build and run
+
+Building requires Node.js and npm (tested with Node.js 24). MSBuild restores locked dependencies and bundles TypeScript automatically. The published desktop application runs without Node.js.
 
 Run the following commands from the repository root:
 
@@ -254,7 +259,7 @@ Complete command output, exit codes, and error messages are written to one file 
 
 For a published application without a `bin` directory, `Proto` is created one level above the EXE directory. If that location is not writable, `%LOCALAPPDATA%\NugetsManager\Proto` is used.
 
-The UI shows only the most important compact status summaries and retains at most 2,000 entries. The virtualized log list automatically follows the latest message and is cleared when the selected project changes.
+The UI shows only the most important compact status summaries and retains at most 2,000 entries. The log list automatically follows the latest message and is cleared when the selected project changes.
 
 The default MSBuild path is:
 
@@ -311,12 +316,13 @@ NugetsManager.sln
     ├── Models          # projects, packages, settings, and process result models
     ├── Services        # solution analysis, NuGet, versions, MSBuild, Git, and settings
     ├── ViewModels      # UI state and workflow orchestration
-    ├── Components      # Blazor / Razor
-    ├── wwwroot         # CSS / JavaScript
+    ├── Components      # C# API / IFilePicker
+    ├── Client          # TypeScript / Preact
+    ├── wwwroot         # HTML / CSS
     └── Program.cs      # WinForms / WebView2 / Kestrel
 ```
 
-The application is built with .NET 10, Blazor Interactive Server, WebView2 and WinForms.
+The application is built with .NET 10, ASP.NET Core, TypeScript, Preact, WebView2 and WinForms.
 
 ### Current limitations
 
@@ -332,7 +338,7 @@ The application is built with .NET 10, Blazor Interactive Server, WebView2 and W
 ### Technology stack
 
 - C# / .NET 10
-- ASP.NET Core / Blazor / WebView2 / WinForms
+- ASP.NET Core / TypeScript / Preact / WebView2 / WinForms
 - MVVM
 - `dotnet` CLI
 - MSBuild

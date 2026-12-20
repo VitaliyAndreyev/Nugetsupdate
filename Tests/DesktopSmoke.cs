@@ -69,9 +69,17 @@ internal sealed class DesktopSmoke : IFilePicker
         await WaitFor("!!document.querySelector('header') && getComputedStyle(document.body).display === 'grid'");
         await browser.ExecuteScriptAsync("document.querySelector('header button').click()");
         await WaitFor("document.querySelector('.projects').innerText.includes('NugetsManager.App')");
+        await browser.ExecuteScriptAsync("""
+            const input = document.getElementById('newVersion');
+            for (const value of ['2', '2.4', '2.4.0']) {
+                input.value = value;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            """);
+        await WaitFor("document.querySelector('.actions').innerText.includes('V_2.4.0')");
         await browser.ExecuteScriptAsync("document.querySelector('header button:last-child').click()");
         await WaitFor("!!document.getElementById('msbuild')");
-        // Change only the test circuit's in-memory sources. Never click Save.
+        // Change only the test window's in-memory sources. Never click Save.
         if (Environment.GetEnvironmentVariable("CHECK_NUGET") == "1")
         {
             await browser.ExecuteScriptAsync("document.querySelector('.modal .row:last-child button').click()");
@@ -96,5 +104,14 @@ internal sealed class DesktopSmoke : IFilePicker
         }
         await browser.ExecuteScriptAsync("document.querySelector('.actions button:nth-child(2)').click()");
         await WaitFor("!!document.querySelector('.modal table')");
+        if (Environment.GetEnvironmentVariable("CHECK_NUGET") == "1")
+        {
+            await browser.ExecuteScriptAsync("""
+                const pattern = document.getElementById('pattern');
+                pattern.value = 'Microsoft.Web.WebView2';
+                pattern.dispatchEvent(new Event('input', { bubbles: true }));
+                """);
+            await WaitFor("document.querySelectorAll('.modal tbody tr').length === 1 && document.querySelector('.modal tbody').innerText.includes('WebView2')");
+        }
     }
 }
