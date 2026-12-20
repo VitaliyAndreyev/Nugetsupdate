@@ -71,7 +71,8 @@ internal sealed class WorkspaceApi(MainViewModel vm, IFilePicker picker)
             else switch (name)
             {
                 case "open":
-                    if (await picker.PickAsync(true) is string path) vm.LoadSolution(path);
+                    if (await picker.PickAsync(true) is string path) 
+                            vm.LoadSolution(path);
                     break;
                 case "browse":
                     if (await picker.PickAsync(false) is string exe) vm.MSBuildPath = exe;
