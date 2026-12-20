@@ -1,6 +1,8 @@
 using NugetsManager.App.Models;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 
@@ -9,6 +11,7 @@ namespace NugetsManager.App.Services;
 public sealed class NuGetUpdateService(PowerShellCommandRunner commandRunner)
 {
   private static readonly HttpClient HttpClient = new();
+  private static readonly ConcurrentDictionary<string, SemaphoreSlim> UpdateFileLocks = new(StringComparer.OrdinalIgnoreCase);
 
   public async Task<IReadOnlyList<PackageUpdate>> CheckUpdatesAsync(ProjectNode project, IReadOnlyCollection<string> sources, CancellationToken cancellationToken = default)
   {
@@ -96,11 +99,217 @@ public sealed class NuGetUpdateService(PowerShellCommandRunner commandRunner)
         .ToList();
   }
 
-  public async Task<ProcessResult> ApplyUpdateAsync(ProjectNode project, PackageUpdate packageUpdate, IReadOnlyCollection<string> sources, CancellationToken cancellationToken = default)
+  public async Task<ProcessResult> ApplySolutionUpdatesAsync(
+      string solutionPath,
+      IReadOnlyList<(ProjectNode Project, IReadOnlyList<PackageUpdate> PackageUpdates)> projectUpdates,
+      IReadOnlyCollection<string> sources,
+      int maxConcurrency,
+      Action<ProjectNode, string, ProcessResult?>? progress = null,
+      CancellationToken cancellationToken = default)
   {
+    if (projectUpdates.Count == 0)
+    {
+      return new ProcessResult(0, "No package updates were selected.", string.Empty);
+    }
+
+    var transactionFiles = projectUpdates
+        .SelectMany(projectUpdate => new[]
+        {
+          Path.GetFullPath(projectUpdate.Project.Path),
+          FindFileInParents(projectUpdate.Project.Path, "Directory.Packages.props")
+        })
+        .Where(path => path is not null)
+        .Select(path => path!)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var acquiredLocks = new List<SemaphoreSlim>();
+    var backupDirectory = Path.Combine(Path.GetTempPath(), "NugetsManager", Guid.NewGuid().ToString("N"));
+    var backups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    var output = new StringBuilder();
+    var errors = new StringBuilder();
+    var exitCode = 0;
+    var completed = false;
+    var workingDirectory = Path.GetDirectoryName(solutionPath) ?? Environment.CurrentDirectory;
     var sourceArguments = BuildSourceArguments(sources, "--source");
-    var command = $"dotnet add \"{project.Path}\" package \"{packageUpdate.PackageName}\" --version \"{packageUpdate.TargetVersion}\" {sourceArguments}";
-    return await commandRunner.RunAsync(command, Path.GetDirectoryName(project.Path) ?? Environment.CurrentDirectory, cancellationToken);
+
+    try
+    {
+      foreach (var file in transactionFiles)
+      {
+        var fileLock = UpdateFileLocks.GetOrAdd(file, _ => new SemaphoreSlim(1, 1));
+        await fileLock.WaitAsync(cancellationToken);
+        acquiredLocks.Add(fileLock);
+      }
+
+      Directory.CreateDirectory(backupDirectory);
+      for (var index = 0; index < transactionFiles.Count; index++)
+      {
+        var originalFile = transactionFiles[index];
+        var backupFile = Path.Combine(backupDirectory, $"{index}-{Path.GetFileName(originalFile)}");
+        File.Copy(originalFile, backupFile, true);
+        backups.Add(originalFile, backupFile);
+      }
+
+      using var concurrencySemaphore = new SemaphoreSlim(maxConcurrency);
+      var sharedFileSemaphores = new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
+      var updateTasks = projectUpdates.Select(async projectUpdate =>
+      {
+        await concurrencySemaphore.WaitAsync(cancellationToken);
+        SemaphoreSlim? sharedFileSemaphore = null;
+        var sharedFileLockAcquired = false;
+        try
+        {
+          var project = projectUpdate.Project;
+          var centralFile = FindFileInParents(project.Path, "Directory.Packages.props");
+          if (centralFile is not null)
+          {
+            sharedFileSemaphore = sharedFileSemaphores.GetOrAdd(centralFile, _ => new SemaphoreSlim(1, 1));
+            await sharedFileSemaphore.WaitAsync(cancellationToken);
+            sharedFileLockAcquired = true;
+          }
+
+          progress?.Invoke(project, "Working", null);
+          var projectOutput = new StringBuilder();
+          var projectErrors = new StringBuilder();
+          var projectExitCode = 0;
+          var projectWorkingDirectory = Path.GetDirectoryName(project.Path) ?? workingDirectory;
+          foreach (var packageUpdate in projectUpdate.PackageUpdates)
+          {
+            var command = $"dotnet add \"{project.Path}\" package \"{packageUpdate.PackageName}\" --version \"{packageUpdate.TargetVersion}\" --no-restore {sourceArguments}";
+            var result = await commandRunner.RunAsync(command, projectWorkingDirectory, cancellationToken);
+            AppendCommandResult(projectOutput, projectErrors, $"Add {packageUpdate.PackageName} {packageUpdate.TargetVersion} (no restore)", result);
+            if (!result.Succeeded)
+            {
+              projectExitCode = result.ExitCode;
+              break;
+            }
+          }
+
+          var projectResult = new ProcessResult(projectExitCode, projectOutput.ToString().TrimEnd(), projectErrors.ToString().TrimEnd());
+          progress?.Invoke(project, projectResult.Succeeded ? "Completed" : "Failed", projectResult);
+          return projectResult;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+          var projectResult = new ProcessResult(-1, string.Empty, exception.Message);
+          progress?.Invoke(projectUpdate.Project, "Failed", projectResult);
+          return projectResult;
+        }
+        finally
+        {
+          if (sharedFileLockAcquired)
+          {
+            sharedFileSemaphore!.Release();
+          }
+
+          concurrencySemaphore.Release();
+        }
+      }).ToArray();
+
+      var projectResults = await Task.WhenAll(updateTasks);
+      for (var index = 0; index < projectResults.Length; index++)
+      {
+        var project = projectUpdates[index].Project;
+        AppendCommandResult(output, errors, $"Stage package updates for {project.Name}", projectResults[index]);
+      }
+
+      var failedProjectResult = projectResults.FirstOrDefault(result => !result.Succeeded);
+      exitCode = failedProjectResult?.ExitCode ?? 0;
+
+      if (exitCode == 0)
+      {
+        var restoreCommand = $"dotnet restore \"{solutionPath}\" {sourceArguments}";
+        var restoreResult = await commandRunner.RunAsync(restoreCommand, workingDirectory, cancellationToken);
+        AppendCommandResult(output, errors, "Restore solution", restoreResult);
+        exitCode = restoreResult.ExitCode;
+      }
+
+      completed = exitCode == 0;
+    }
+    catch (Exception exception) when (exception is not OperationCanceledException)
+    {
+      exitCode = -1;
+      errors.AppendLine(exception.Message);
+    }
+    finally
+    {
+      if (!completed && backups.Count > 0)
+      {
+        try
+        {
+          foreach (var backup in backups)
+          {
+            File.Copy(backup.Value, backup.Key, true);
+          }
+
+          output.AppendLine("All selected project package files were restored from backup.");
+          var rollbackRestoreCommand = $"dotnet restore \"{solutionPath}\" {sourceArguments}";
+          var rollbackRestoreResult = await commandRunner.RunAsync(rollbackRestoreCommand, workingDirectory, CancellationToken.None);
+          AppendCommandResult(output, errors, "Restore rolled-back solution", rollbackRestoreResult);
+          if (!rollbackRestoreResult.Succeeded)
+          {
+            errors.AppendLine("The project files were rolled back, but restoring the original solution dependency state failed.");
+          }
+        }
+        catch (Exception rollbackException)
+        {
+          errors.AppendLine($"Rollback failed: {rollbackException.Message}");
+        }
+      }
+
+      try
+      {
+        if (Directory.Exists(backupDirectory))
+        {
+          Directory.Delete(backupDirectory, true);
+        }
+      }
+      catch
+      {
+        // A stale temporary backup is preferable to hiding the actual package operation result.
+      }
+
+      for (var index = acquiredLocks.Count - 1; index >= 0; index--)
+      {
+        acquiredLocks[index].Release();
+      }
+    }
+
+    return new ProcessResult(exitCode, output.ToString().TrimEnd(), errors.ToString().TrimEnd());
+  }
+
+  private static string? FindFileInParents(string projectPath, string fileName)
+  {
+    var directory = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(projectPath)) ?? Environment.CurrentDirectory);
+    while (directory is not null)
+    {
+      var candidate = Path.Combine(directory.FullName, fileName);
+      if (File.Exists(candidate))
+      {
+        return candidate;
+      }
+
+      directory = directory.Parent;
+    }
+
+    return null;
+  }
+
+  private static void AppendCommandResult(StringBuilder output, StringBuilder errors, string title, ProcessResult result)
+  {
+    output.AppendLine($"[{title}] Exit code: {result.ExitCode}");
+    if (!string.IsNullOrWhiteSpace(result.Output))
+    {
+      output.AppendLine(result.Output.TrimEnd());
+    }
+
+    if (!string.IsNullOrWhiteSpace(result.Error))
+    {
+      errors.AppendLine($"[{title}]");
+      errors.AppendLine(result.Error.TrimEnd());
+    }
   }
 
   private static IReadOnlyList<PackageUpdate> ParsePackageReferences(string projectName, string json)

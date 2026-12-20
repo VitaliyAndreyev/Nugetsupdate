@@ -75,7 +75,7 @@
     </section>
     <aside>
         <h2>Workflow log @if (Vm.IsBusy) { <progress></progress> }</h2>
-        <pre id="log">@Vm.WorkflowLog</pre>
+        <pre id="log" title="@Vm.DetailedLogPath">@string.Join(Environment.NewLine, Vm.WorkflowLogLines)</pre>
     </aside>
 </main>
 <footer>@Vm.Status</footer>

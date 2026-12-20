@@ -12,12 +12,15 @@ namespace NugetsManager.App.ViewModels;
 public sealed class MainViewModel : INotifyPropertyChanged
 {
   private const int MaxConcurrentProjects = 2;
+  private const int MaxUiLogLines = 2000;
+  private const int MaxUiSummaryParts = 3;
   private readonly SolutionAnalyzer _solutionAnalyzer = new();
   private readonly PowerShellCommandRunner _commandRunner = new();
   private readonly NuGetUpdateService _nugetUpdateService;
   private readonly ReleaseWorkflowService _releaseWorkflowService;
   private readonly ProjectVersionService _projectVersionService = new();
   private readonly NuGetSourceSettingsService _sourceSettingsService = new();
+  private readonly DetailedLogWriter _detailedLogWriter = new();
   private ProjectNode? _selectedProject;
   private string _solutionPath = string.Empty;
   private string _newVersion = string.Empty;
@@ -25,7 +28,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
   private string _commitMessage = "Update NuGet packages";
   private string _msBuildPath = string.Empty;
   private string _status = "Select a solution to begin.";
-  private string _workflowLog = string.Empty;
   private string _packageGroupMatchMode = "Prefix";
   private string _packageGroupPattern = string.Empty;
   private string _packageGroupTargetVersion = string.Empty;
@@ -58,6 +60,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
       NuGetSources.Add(source);
     }
+
+    AppendUiLogLine($"Detailed log file: {_detailedLogWriter.FilePath}");
   }
 
   public event PropertyChangedEventHandler? PropertyChanged;
@@ -69,6 +73,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
   public ObservableCollection<string> PackageGroupMatchModes { get; } = ["Prefix", "Contains", "Exact name"];
   public ObservableCollection<string> PackageGroupAvailableVersions { get; } = [];
   public ObservableCollection<NuGetSourceSetting> NuGetSources { get; } = [];
+  public ObservableCollection<string> WorkflowLogLines { get; } = [];
+  public string DetailedLogPath => _detailedLogWriter.FilePath;
 
   public RelayCommand SaveNuGetSourcesCommand { get; }
   public RelayCommand AddNuGetSourceCommand { get; }
@@ -192,6 +198,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
       if (SetField(ref _selectedProject, value))
       {
+        WorkflowLogLines.Clear();
+        if (value is not null)
+        {
+          AppendUiLogLine($"[{DateTime.Now:HH:mm:ss}] Project selected — {value.Name}");
+        }
+
         RefreshProjectTree();
         RefreshPackageGrid();
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProjectVersion)));
@@ -204,12 +216,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
   {
     get => _status;
     private set => SetField(ref _status, value);
-  }
-
-  public string WorkflowLog
-  {
-    get => _workflowLog;
-    private set => SetField(ref _workflowLog, value);
   }
 
   public bool IsBusy
@@ -230,6 +236,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
   public void LoadSolution(string solutionPath)
   {
+    WorkflowLogLines.Clear();
     SolutionPath = solutionPath;
     Projects.Clear();
     ProjectTree.Clear();
@@ -277,6 +284,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return;
       }
 
+      RefreshProjectVersionsFromDisk();
       var sources = ActiveNuGetSources();
       var log = new StringBuilder();
       log.AppendLine("NuGet sources:");
@@ -292,10 +300,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
       }
       await Task.Yield();
 
-      var checkResults = await RunWithConcurrencyAsync(Projects.ToList(), MaxConcurrentProjects, async project =>
+      await RunWithConcurrencyAsync(Projects.ToList(), MaxConcurrentProjects, async project =>
       {
         var projectLog = new StringBuilder();
+        string? checkError = null;
         project.WorkflowStatus = "Working";
+        AppendLog("Project check started", project.Name);
         await Task.Yield();
 
         foreach (var existingUpdate in project.PackageUpdates)
@@ -325,105 +335,129 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         catch (Exception exception)
         {
+          checkError = exception.Message;
           project.WorkflowStatus = "Failed";
           project.RefreshDisplayName();
           projectLog.AppendLine($"{project.Name}: check failed");
           projectLog.AppendLine($"  {exception.Message}");
         }
 
-        return projectLog.ToString();
+        AppendLog(
+            project.WorkflowStatus == "Completed" ? "Project check completed" : "Project check failed",
+            projectLog.ToString().TrimEnd(),
+            project.WorkflowStatus == "Completed"
+                ? $"{project.Name}: {project.PackageUpdates.Count} package(s) found"
+                : $"{project.Name}: {FirstLine(checkError)}");
+        return project.PackageUpdates.Count;
       });
-
-      foreach (var projectLog in checkResults)
-      {
-        log.Append(projectLog);
-      }
 
       RefreshPackageGrid();
       RefreshSolutionPackageTargets();
       var updateCount = Projects.Sum(project => project.PackageUpdates.Count);
       log.AppendLine();
       log.AppendLine($"Total: {updateCount} package(s) found across {Projects.Count} project(s).");
-      AppendLog("Check updates completed", log.ToString().TrimEnd());
+      AppendLog(
+          "Check updates completed",
+          log.ToString().TrimEnd(),
+          $"{updateCount} package(s) found across {Projects.Count} project(s)");
       RaiseCommandStates();
     });
   }
 
   private async Task ApplyUpdatesAsync()
   {
+    var refreshUpdatesAfterApply = false;
     await RunStageAsync("Applying selected package versions...", async () =>
     {
       var sources = ActiveNuGetSources();
       var log = new StringBuilder();
       var projectsToUpdate = Projects
-          .Where(project => project.PackageUpdates.Any(update => update.IsSelected && update.CanApply))
+          .Select(project => new ProjectUpdateWorkItem(
+              project,
+              project.PackageUpdates.Where(update => update.IsSelected && update.CanApply).ToList()))
+          .Where(workItem => workItem.PackageUpdates.Count > 0)
           .ToList();
 
       foreach (var project in Projects)
       {
-        project.WorkflowStatus = projectsToUpdate.Contains(project) ? "Pending" : string.Empty;
+        project.WorkflowStatus = projectsToUpdate.Any(workItem => ReferenceEquals(workItem.Project, project)) ? "Pending" : string.Empty;
       }
       await Task.Yield();
 
-      var applyResults = await RunWithConcurrencyAsync(projectsToUpdate, MaxConcurrentProjects, async project =>
+      foreach (var workItem in projectsToUpdate)
       {
-        var projectLog = new StringBuilder();
-        var appliedCount = 0;
-        project.WorkflowStatus = "Working";
-        await Task.Yield();
-
-        try
+        foreach (var update in workItem.PackageUpdates)
         {
-          foreach (var update in project.PackageUpdates.Where(update => update.IsSelected && update.CanApply))
+          log.AppendLine($"{workItem.Project.Name}: {update.PackageName} -> {update.TargetVersion}");
+        }
+      }
+
+      var transactionUpdates = projectsToUpdate
+          .Select(workItem => (workItem.Project, (IReadOnlyList<PackageUpdate>)workItem.PackageUpdates))
+          .ToList();
+      var result = await _nugetUpdateService.ApplySolutionUpdatesAsync(
+          SolutionPath,
+          transactionUpdates,
+          sources,
+          MaxConcurrentProjects,
+          (project, status, projectResult) =>
           {
-            projectLog.AppendLine($"{project.Name}: {update.PackageName} -> {update.TargetVersion}");
-            var result = await _nugetUpdateService.ApplyUpdateAsync(project, update, sources);
-            if (!result.Succeeded)
+            project.WorkflowStatus = status;
+            switch (status)
             {
-              projectLog.AppendLine($"{project.Name}: {update.PackageName} -> {update.TargetVersion} failed");
-              projectLog.AppendLine(FormatProcessResult(result));
-              throw new InvalidOperationException(result.Error.Length > 0 ? result.Error : result.Output);
+              case "Working":
+                AppendLog("Apply project started", project.Name);
+                break;
+              case "Completed":
+                AppendLog(
+                    "Project package changes staged",
+                    $"{project.Name}{Environment.NewLine}Exit code: {projectResult?.ExitCode ?? 0}");
+                break;
+              case "Failed":
+                AppendLog(
+                    "Apply project failed",
+                    $"{project.Name}{Environment.NewLine}{(projectResult is null ? "Unknown error." : FormatProcessResult(projectResult))}",
+                    $"{project.Name}: {(projectResult is null ? "Unknown error." : FormatProcessSummary(projectResult))}");
+                break;
             }
+          });
+      log.AppendLine(FormatProcessResult(result));
 
-            appliedCount++;
-          }
-
-          project.WorkflowStatus = "Completed";
-          return new ProjectApplyResult(project.Name, appliedCount, projectLog.ToString(), null);
-        }
-        catch (Exception exception)
+      if (!result.Succeeded)
+      {
+        foreach (var workItem in projectsToUpdate)
         {
-          project.WorkflowStatus = "Failed";
-          projectLog.AppendLine($"{project.Name}: apply failed");
-          projectLog.AppendLine($"  {exception.Message}");
-          return new ProjectApplyResult(project.Name, appliedCount, projectLog.ToString(), exception.Message);
+          workItem.Project.WorkflowStatus = "Failed";
         }
-      });
 
-      foreach (var result in applyResults)
-      {
-        log.Append(result.Log);
+        log.AppendLine();
+        log.AppendLine("Applied package updates: 0 (transaction rolled back)");
+        AppendLog(
+            "Apply versions completed with errors",
+            log.ToString().TrimEnd(),
+            $"Transaction rolled back. {FormatProcessSummary(result)}");
+        throw new InvalidOperationException(result.Error.Length > 0 ? result.Error : result.Output);
       }
 
-      var appliedCount = applyResults.Sum(result => result.AppliedCount);
-      if (appliedCount == 0)
+      foreach (var workItem in projectsToUpdate)
       {
-        log.AppendLine("No selected package updates to apply.");
+        workItem.Project.WorkflowStatus = "Completed";
       }
 
+      var appliedCount = projectsToUpdate.Sum(workItem => workItem.PackageUpdates.Count);
       log.AppendLine();
       log.AppendLine($"Applied package updates: {appliedCount}");
-      var failedProjects = applyResults.Where(result => result.Error is not null).ToList();
-      if (failedProjects.Count > 0)
-      {
-        log.AppendLine($"Failed projects: {failedProjects.Count}");
-        log.AppendLine(string.Join(Environment.NewLine, failedProjects.Select(result => $"- {result.ProjectName}: {result.Error}")));
-        AppendLog("Apply versions completed with errors", log.ToString().TrimEnd());
-        throw new InvalidOperationException($"Package updates failed for {failedProjects.Count} project(s).");
-      }
-
-      AppendLog("Apply versions completed", log.ToString().TrimEnd());
+      AppendLog(
+          "Apply versions completed",
+          log.ToString().TrimEnd(),
+          $"Applied package updates: {appliedCount}. Solution restore succeeded.");
+      refreshUpdatesAfterApply = true;
     });
+
+    if (refreshUpdatesAfterApply)
+    {
+      await CheckUpdatesAsync();
+    }
   }
 
   private async Task BuildAsync()
@@ -433,11 +467,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
       var result = await _releaseWorkflowService.BuildAsync(SolutionPath, MSBuildPath);
       if (!result.Succeeded)
       {
-        AppendLog("Build failed", FormatProcessResult(result));
+        AppendLog("Build failed", FormatProcessResult(result), FormatProcessSummary(result));
         throw new InvalidOperationException(result.Error.Length > 0 ? result.Error : result.Output);
       }
 
-      AppendLog("Build succeeded", FormatProcessResult(result));
+      AppendLog("Build succeeded", FormatProcessResult(result), $"Exit code: {result.ExitCode}");
     });
   }
 
@@ -449,18 +483,24 @@ public sealed class MainViewModel : INotifyPropertyChanged
       var commit = await _releaseWorkflowService.CommitAsync(repositoryPath, CommitMessage.Trim());
       if (!commit.Succeeded)
       {
-        AppendLog("Commit failed", $"Message: {CommitMessage.Trim()}{Environment.NewLine}{FormatProcessResult(commit)}");
+        AppendLog(
+            "Commit failed",
+            $"Message: {CommitMessage.Trim()}{Environment.NewLine}{FormatProcessResult(commit)}",
+            FormatProcessSummary(commit));
         throw new InvalidOperationException(commit.Error.Length > 0 ? commit.Error : commit.Output);
       }
 
       var push = await _releaseWorkflowService.PushAsync(repositoryPath);
       if (!push.Succeeded)
       {
-        AppendLog("Push failed", FormatProcessResult(push));
+        AppendLog("Push failed", FormatProcessResult(push), FormatProcessSummary(push));
         throw new InvalidOperationException(push.Error.Length > 0 ? push.Error : push.Output);
       }
 
-      AppendLog("Commit and push completed", $"Message: {CommitMessage.Trim()}{Environment.NewLine}{FormatProcessResult(commit)}{Environment.NewLine}{FormatProcessResult(push)}");
+      AppendLog(
+          "Commit and push completed",
+          $"Message: {CommitMessage.Trim()}{Environment.NewLine}{FormatProcessResult(commit)}{Environment.NewLine}{FormatProcessResult(push)}",
+          $"Commit and push succeeded. Message: {CommitMessage.Trim()}");
     });
   }
 
@@ -473,18 +513,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
       var tag = await _releaseWorkflowService.CreateTagAsync(repositoryPath, tagName);
       if (!tag.Succeeded)
       {
-        AppendLog("Create tag failed", $"Tag: {tagName}{Environment.NewLine}{FormatProcessResult(tag)}");
+        AppendLog(
+            "Create tag failed",
+            $"Tag: {tagName}{Environment.NewLine}{FormatProcessResult(tag)}",
+            $"{tagName}: {FormatProcessSummary(tag)}");
         throw new InvalidOperationException(tag.Error.Length > 0 ? tag.Error : tag.Output);
       }
 
       var pushTag = await _releaseWorkflowService.PushTagAsync(repositoryPath, tagName);
       if (!pushTag.Succeeded)
       {
-        AppendLog("Push tag failed", $"Tag: {tagName}{Environment.NewLine}{FormatProcessResult(pushTag)}");
+        AppendLog(
+            "Push tag failed",
+            $"Tag: {tagName}{Environment.NewLine}{FormatProcessResult(pushTag)}",
+            $"{tagName}: {FormatProcessSummary(pushTag)}");
         throw new InvalidOperationException(pushTag.Error.Length > 0 ? pushTag.Error : pushTag.Output);
       }
 
-      AppendLog("Tag created and pushed", $"Tag: {tagName}{Environment.NewLine}{FormatProcessResult(tag)}{Environment.NewLine}{FormatProcessResult(pushTag)}");
+      AppendLog(
+          "Tag created and pushed",
+          $"Tag: {tagName}{Environment.NewLine}{FormatProcessResult(tag)}{Environment.NewLine}{FormatProcessResult(pushTag)}",
+          $"Tag {tagName} created and pushed.");
     });
   }
 
@@ -521,7 +570,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     catch (Exception exception)
     {
       Status = exception.Message;
-      AppendLog("Stage failed", exception.Message);
+      AppendLog("Stage failed", exception.Message, FirstLine(exception.Message));
     }
     finally
     {
@@ -845,6 +894,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
           .Distinct(StringComparer.OrdinalIgnoreCase)
           .ToList();
 
+  private void RefreshProjectVersionsFromDisk()
+  {
+    foreach (var project in Projects)
+    {
+      project.ProjectVersion = _projectVersionService.ReadVersion(project);
+    }
+
+    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProjectVersion)));
+    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SolutionVersion)));
+  }
+
   private string ResolveInitialVersion()
   {
     var versions = Projects
@@ -884,18 +944,57 @@ public sealed class MainViewModel : INotifyPropertyChanged
     return pattern.Replace("{version}", version, StringComparison.OrdinalIgnoreCase);
   }
 
-  private void AppendLog(string title, string details)
+  private void AppendLog(string title, string details, string? uiDetails = null)
   {
     Status = title;
+    var timestamp = DateTime.Now;
     var entry = new StringBuilder();
-    entry.AppendLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {title}");
+    entry.AppendLine($"[{timestamp:yyyy-MM-dd HH:mm:ss}] {title}");
     if (!string.IsNullOrWhiteSpace(details))
     {
       entry.AppendLine(details.TrimEnd());
     }
     entry.AppendLine();
 
-    WorkflowLog += entry.ToString();
+    _detailedLogWriter.Append(entry.ToString());
+
+    var visibleDetails = uiDetails ?? details;
+    var summary = CreateUiSummary(visibleDetails);
+    AppendUiLogLine(string.IsNullOrEmpty(summary)
+        ? $"[{timestamp:HH:mm:ss}] {title}"
+        : $"[{timestamp:HH:mm:ss}] {title} — {summary}");
+  }
+
+  private static string CreateUiSummary(string value)
+  {
+    if (string.IsNullOrWhiteSpace(value))
+    {
+      return string.Empty;
+    }
+
+    var parts = value
+        .Replace("\r\n", "\n", StringComparison.Ordinal)
+        .Replace('\r', '\n')
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(line => line.StartsWith("- ", StringComparison.Ordinal) ? line[2..].Trim() : line)
+        .Where(line => !string.IsNullOrWhiteSpace(line))
+        .ToArray();
+    var summary = string.Join(" · ", parts.Take(MaxUiSummaryParts));
+    if (parts.Length > MaxUiSummaryParts)
+    {
+      summary += $" · +{parts.Length - MaxUiSummaryParts} detail(s) in TXT log";
+    }
+
+    return summary;
+  }
+
+  private void AppendUiLogLine(string value)
+  {
+    WorkflowLogLines.Add(value);
+    while (WorkflowLogLines.Count > MaxUiLogLines)
+    {
+      WorkflowLogLines.RemoveAt(0);
+    }
   }
 
   private static string FormatProcessResult(ProcessResult result)
@@ -906,6 +1005,37 @@ public sealed class MainViewModel : INotifyPropertyChanged
     AppendOutput(builder, "Error", result.Error);
     return builder.ToString().TrimEnd();
   }
+
+  private static string FormatProcessSummary(ProcessResult result)
+  {
+    var lines = $"{result.Error}{Environment.NewLine}{result.Output}"
+        .Replace("\r\n", "\n", StringComparison.Ordinal)
+        .Replace('\r', '\n')
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var diagnostic = lines.FirstOrDefault(line => line.Contains("error", StringComparison.OrdinalIgnoreCase))
+        ?? lines.FirstOrDefault();
+    return diagnostic is null
+        ? $"Exit code: {result.ExitCode}"
+        : $"Exit code: {result.ExitCode}. {Truncate(diagnostic, 240)}";
+  }
+
+  private static string FirstLine(string? value)
+  {
+    if (string.IsNullOrWhiteSpace(value))
+    {
+      return "Unknown error.";
+    }
+
+    var line = value
+        .Replace("\r\n", "\n", StringComparison.Ordinal)
+        .Replace('\r', '\n')
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .FirstOrDefault();
+    return Truncate(line ?? value.Trim(), 240);
+  }
+
+  private static string Truncate(string value, int maxLength)
+      => value.Length <= maxLength ? value : $"{value[..maxLength]}...";
 
   private static void AppendOutput(StringBuilder builder, string title, string value)
   {
@@ -918,11 +1048,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     builder.AppendLine(value.TrimEnd());
   }
 
-  private sealed record ProjectApplyResult(
-      string ProjectName,
-      int AppliedCount,
-      string Log,
-      string? Error);
+  private sealed record ProjectUpdateWorkItem(
+      ProjectNode Project,
+      IReadOnlyList<PackageUpdate> PackageUpdates);
 
   private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
   {
