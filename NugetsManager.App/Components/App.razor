@@ -1,0 +1,16 @@
+@page "/"
+@inject NavigationManager Navigation
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <base href="@Navigation.BaseUri" />
+    <title>Nugets Manager</title>
+    <link rel="stylesheet" href="app.css" />
+    <ImportMap />
+</head>
+<body>
+    <Workspace @rendermode="new Microsoft.AspNetCore.Components.Web.InteractiveServerRenderMode(prerender: false)" />
+    <script src="app.js"></script>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+</html>

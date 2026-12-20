@@ -1,0 +1,51 @@
+* { box-sizing:border-box }
+body {
+  margin:0; height:100vh; display:grid; grid-template-rows:auto 1fr auto;
+  background:#eff3f8; color:#192e46; font:14px "Segoe UI",sans-serif;
+  --line:1px solid #d5deea; --accent:#175ac7;
+}
+header,footer,.row,.actions div,h2 { display:flex; align-items:center; gap:9px }
+header,footer { background:white; padding:14px 18px; border-bottom:var(--line) }
+footer { border-top:var(--line); padding-block:7px; color:#435872 }
+.path { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+button,input,select { color:inherit; font:inherit; border:var(--line); border-radius:6px; background:white; padding:6px 10px }
+button { font-weight:600; white-space:nowrap; cursor:pointer }
+button:hover:not(:disabled),button.active { color:#10479e; background:#e6efff; border-color:#84b1f5 }
+button.primary { color:white; background:var(--accent); border-color:transparent }
+button:disabled,select:disabled { opacity:.5; cursor:default }
+input { flex:1; min-width:65px }
+input[type=checkbox] { min-width:0; accent-color:var(--accent); width:16px; height:16px }
+main,.work,.panes,.modal { display:flex; gap:12px; min-height:0; min-width:0 }
+main { padding:14px }
+.work,.modal { flex-direction:column }
+.work,.panes,.grid { flex:1 }
+.projects, .grid, .actions, aside, .modal { border:var(--line); background:white; border-radius:10px; overflow:auto }
+.projects { width:27%; min-width:165px; max-width:60%; resize:horizontal }
+.projects button { width:100%; display:flex; justify-content:space-between; align-items:center; gap:4px; white-space:normal; overflow-wrap:anywhere; text-align:left; border:1px solid transparent; border-radius:0; padding:10px }
+h2 { font-size:15px; margin:0; padding:13px; border-bottom:var(--line); justify-content:space-between; position:sticky; top:0; background:inherit; z-index:1 }
+small,.empty,p { color:#586f8b }
+.Completed { color:#00745a }
+.Failed { color:#ae2338 }
+.Working { color:var(--accent) }
+.empty { padding:36px 14px; text-align:center }
+table { width:100%; font-size:13px; border-collapse:collapse; text-align:left }
+td,th { padding:8px; border-bottom:var(--line); overflow-wrap:anywhere }
+th { background:#f3f6fb; white-space:nowrap }
+td select { min-width:95px }
+.actions { padding:4px 12px; flex:none }
+.actions div { padding:7px 0; flex-wrap:wrap }
+.actions div + div { border-top:var(--line) }
+.actions b { min-width:112px }
+.actions input:last-of-type { max-width:155px }
+aside { width:24%; min-width:190px; max-width:42%; resize:horizontal; background:#142338; color:#e4edfa; display:flex; flex-direction:column }
+aside h2 { border-color:#344760 }
+pre { margin:0; padding:14px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.6 Consolas,monospace }
+progress { width:40%; accent-color:#80afff }
+.shade { position:fixed; inset:0; background:#11253e77; display:grid; place-items:center; z-index:2 }
+.modal { width:min(940px,94vw); max-height:90vh; padding:20px; box-shadow:0 20px 70px #11253e44 }
+.modal h2,h3,p { padding:0 0 10px; margin:0 }
+.modal .grid { flex:auto; min-height:140px }
+.sources { overflow:auto }
+.sources input { width:100%; margin-bottom:6px }
+.row button.primary { margin-left:auto }
+[role=alert] { position:fixed; z-index:3; bottom:10px; left:10px; background:#fee; color:#912031; padding:15px }

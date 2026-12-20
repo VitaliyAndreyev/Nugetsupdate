@@ -1,12 +1,12 @@
 # Project Manager (Nugetsupdate)
 
-[Deutsch](#deutsch) | [English](#english)
+[Как устроено приложение](ARCHITECTURE.ru.md) | [Deutsch](#deutsch) | [English](#english)
 
 <a id="deutsch"></a>
 
 ## Deutsch
 
-Project Manager ist eine WPF-Desktopanwendung für Windows, die den typischen Release-Ablauf einer .NET-Solution in einer Oberfläche zusammenführt. Sie prüft und ändert NuGet-Paketversionen, synchronisiert Projektversionen, baut die Solution und veröffentlicht Änderungen sowie Release-Tags in Git.
+Project Manager ist eine Blazor-Desktopanwendung für Windows, die den typischen Release-Ablauf einer .NET-Solution in einer Oberfläche zusammenführt. Sie prüft und ändert NuGet-Paketversionen, synchronisiert Projektversionen, baut die Solution und veröffentlicht Änderungen sowie Release-Tags in Git.
 
 ### Funktionen
 
@@ -32,6 +32,7 @@ Project Manager ist eine WPF-Desktopanwendung für Windows, die den typischen Re
 ### Voraussetzungen
 
 - Windows 10/11;
+- Microsoft Edge WebView2 Runtime;
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (das Repository verwendet SDK `10.0.302` und erlaubt den Roll-forward auf ein neueres Feature Band);
 - Visual Studio 2022 oder Visual Studio Build Tools mit MSBuild;
 - PowerShell 5.1 (`powershell.exe`);
@@ -65,8 +66,8 @@ Der Release-Build wird unter `NugetsManager.App\bin\Release\net10.0-windows` ers
 5. Bei Bedarf einzelne Ziele direkt in der Haupttabelle ändern, die gewünschten Zeilen markieren oder **Use all** wählen und danach **Apply versions** ausführen. Auch dabei wird der Bearbeitungsstatus pro Projekt angezeigt.
 6. Optional eine gemeinsame Projektversion eingeben und **Set version** wählen.
 7. Mit **Build** Restore und Release-Build über MSBuild starten.
-8. Commit-Nachricht eingeben und **Commit** wählen. Die Anwendung fügt alle Änderungen hinzu, erstellt den Commit und führt `git push` aus.
-9. Tag-Muster prüfen und **Create tag** wählen, um den aufgelösten Tag zu erstellen und nach `origin` zu pushen.
+8. Commit-Nachricht eingeben und **Commit & push** wählen. Die Anwendung fügt alle Änderungen hinzu, erstellt den Commit und führt `git push` aus.
+9. Tag-Muster prüfen und **Create tag & push** wählen, um den aufgelösten Tag zu erstellen und nach `origin` zu pushen.
 
 Jeder Arbeitsschritt wird separat gestartet. Dadurch können Workflow-Protokoll und Working Tree vor einem Commit oder der Veröffentlichung eines Tags kontrolliert werden.
 
@@ -104,7 +105,7 @@ Wird eine Version unterhalb der installierten Version gewählt, führt die Anwen
 
 ### Git-Operationen
 
-**Commit** führt nacheinander aus:
+**Commit & push** führt nacheinander aus:
 
 ```powershell
 git add -A
@@ -112,7 +113,7 @@ git commit -m "<Nachricht>"
 git push
 ```
 
-**Create tag** führt aus:
+**Create tag & push** führt aus:
 
 ```powershell
 git tag "<Tag>"
@@ -129,11 +130,12 @@ NugetsManager.sln
     ├── Models          # Modelle für Projekte, Pakete, Einstellungen und Prozessergebnisse
     ├── Services        # Solution-Analyse, NuGet, Versionen, MSBuild, Git und Einstellungen
     ├── ViewModels      # UI-Zustand und Steuerung des Workflows
-    ├── MainWindow.*    # Hauptfenster der Anwendung
-    └── NuGetSourcesWindow.* # Einstellungen für MSBuild und NuGet-Feeds
+    ├── Components      # Blazor / Razor
+    ├── wwwroot         # CSS / JavaScript
+    └── Program.cs      # WinForms / WebView2 / Kestrel
 ```
 
-Die Anwendung basiert auf .NET 10, WPF und MVVM und verwendet keine Drittanbieterbibliotheken.
+Die Anwendung basiert auf .NET 10, Blazor Interactive Server, WebView2 und WinForms.
 
 ### Aktuelle Einschränkungen
 
@@ -149,7 +151,7 @@ Die Anwendung basiert auf .NET 10, WPF und MVVM und verwendet keine Drittanbiete
 ### Technologien
 
 - C# / .NET 10
-- WPF
+- ASP.NET Core / Blazor / WebView2 / WinForms
 - MVVM
 - `dotnet` CLI
 - MSBuild
@@ -159,7 +161,7 @@ Die Anwendung basiert auf .NET 10, WPF und MVVM und verwendet keine Drittanbiete
 
 ## English
 
-Project Manager is a Windows desktop WPF application that brings the typical release workflow for a .NET solution into a single interface. It can check and update NuGet packages, synchronize project versions, build the solution, and publish Git changes and release tags.
+Project Manager is a Windows desktop application built with Blazor that brings the typical release workflow for a .NET solution into a single interface. It can check and update NuGet packages, synchronize project versions, build the solution, and publish Git changes and release tags.
 
 ### Features
 
@@ -183,6 +185,7 @@ Project Manager is a Windows desktop WPF application that brings the typical rel
 ### Requirements
 
 - Windows 10/11;
+- Microsoft Edge WebView2 Runtime;
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (the repository pins SDK `10.0.302` and allows rolling forward to a newer feature band);
 - Visual Studio 2022 or Visual Studio Build Tools with MSBuild;
 - PowerShell 5.1 (`powershell.exe`);
@@ -216,8 +219,8 @@ The Release build is written to `NugetsManager.App\bin\Release\net10.0-windows`.
 5. If necessary, adjust individual rows in the main table. Select the required updates or choose **Use all**, then select **Apply versions**.
 6. If required, enter a common project version and select **Set version**.
 7. Select **Build** to restore packages and build the solution in Release mode through MSBuild.
-8. Enter a commit message and select **Commit**. The application stages all changes, creates a commit, and runs `git push`.
-9. Review the tag pattern and select **Create tag** to create the resolved tag and push it to `origin`.
+8. Enter a commit message and select **Commit & push**. The application stages all changes, creates a commit, and runs `git push`.
+9. Review the tag pattern and select **Create tag & push** to create the resolved tag and push it to `origin`.
 
 Each stage is started separately, allowing you to review the workflow log and working tree before committing changes or publishing a tag.
 
@@ -255,7 +258,7 @@ Selecting a version below the installed version performs a downgrade. Downgrades
 
 ### Git operations
 
-The **Commit** action runs:
+The **Commit & push** action runs:
 
 ```powershell
 git add -A
@@ -263,7 +266,7 @@ git commit -m "<message>"
 git push
 ```
 
-The **Create tag** action runs:
+The **Create tag & push** action runs:
 
 ```powershell
 git tag "<tag>"
@@ -280,11 +283,12 @@ NugetsManager.sln
     ├── Models          # projects, packages, settings, and process result models
     ├── Services        # solution analysis, NuGet, versions, MSBuild, Git, and settings
     ├── ViewModels      # UI state and workflow orchestration
-    ├── MainWindow.*    # main application window
-    └── NuGetSourcesWindow.* # MSBuild and NuGet feed settings
+    ├── Components      # Blazor / Razor
+    ├── wwwroot         # CSS / JavaScript
+    └── Program.cs      # WinForms / WebView2 / Kestrel
 ```
 
-The application is built with .NET 10, WPF, and the MVVM pattern without third-party libraries.
+The application is built with .NET 10, Blazor Interactive Server, WebView2 and WinForms.
 
 ### Current limitations
 
@@ -300,7 +304,7 @@ The application is built with .NET 10, WPF, and the MVVM pattern without third-p
 ### Technology stack
 
 - C# / .NET 10
-- WPF
+- ASP.NET Core / Blazor / WebView2 / WinForms
 - MVVM
 - `dotnet` CLI
 - MSBuild

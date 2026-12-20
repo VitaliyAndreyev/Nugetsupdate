@@ -1,4 +1,3 @@
-using Microsoft.Win32;
 using NugetsManager.App.Infrastructure;
 using NugetsManager.App.Models;
 using NugetsManager.App.Services;
@@ -7,7 +6,6 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Windows.Data;
 
 namespace NugetsManager.App.ViewModels;
 
@@ -36,11 +34,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
   public MainViewModel()
   {
-    SolutionPackageTargetsView = CollectionViewSource.GetDefaultView(SolutionPackageTargets);
-    SolutionPackageTargetsView.Filter = FilterSolutionPackageTarget;
     _nugetUpdateService = new NuGetUpdateService(_commandRunner);
     _releaseWorkflowService = new ReleaseWorkflowService(_commandRunner);
-    BrowseSolutionCommand = new RelayCommand(BrowseSolution);
     SaveNuGetSourcesCommand = new RelayCommand(SaveNuGetSources);
     AddNuGetSourceCommand = new RelayCommand(() => NuGetSources.Add(new NuGetSourceSetting()));
     RemoveEmptyNuGetSourcesCommand = new RelayCommand(RemoveEmptyNuGetSources);
@@ -71,12 +66,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
   public ObservableCollection<ProjectNode> ProjectTree { get; } = [];
   public ObservableCollection<PackageUpdate> PackageUpdates { get; } = [];
   public ObservableCollection<SolutionPackageTarget> SolutionPackageTargets { get; } = [];
-  public ICollectionView SolutionPackageTargetsView { get; }
   public ObservableCollection<string> PackageGroupMatchModes { get; } = ["Prefix", "Contains", "Exact name"];
   public ObservableCollection<string> PackageGroupAvailableVersions { get; } = [];
   public ObservableCollection<NuGetSourceSetting> NuGetSources { get; } = [];
 
-  public RelayCommand BrowseSolutionCommand { get; }
   public RelayCommand SaveNuGetSourcesCommand { get; }
   public RelayCommand AddNuGetSourceCommand { get; }
   public RelayCommand RemoveEmptyNuGetSourcesCommand { get; }
@@ -233,23 +226,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
   private bool HasPackageRows => Projects.SelectMany(project => project.PackageUpdates).Any();
 
-  private void BrowseSolution()
-  {
-    var dialog = new OpenFileDialog
-    {
-      Filter = "Visual Studio solution (*.sln)|*.sln",
-      Title = "Select solution"
-    };
+  public IEnumerable<SolutionPackageTarget> FilteredTargets => SolutionPackageTargets.Where(FilterSolutionPackageTarget);
 
-    if (dialog.ShowDialog() != true)
-    {
-      return;
-    }
-
-    LoadSolution(dialog.FileName);
-  }
-
-  private void LoadSolution(string solutionPath)
+  public void LoadSolution(string solutionPath)
   {
     SolutionPath = solutionPath;
     Projects.Clear();
@@ -686,7 +665,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
   private void RefreshPackageGroupSelection()
   {
-    SolutionPackageTargetsView.Refresh();
     var previousTarget = PackageGroupTargetVersion;
     PackageGroupAvailableVersions.Clear();
 

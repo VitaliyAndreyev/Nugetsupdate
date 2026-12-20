@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "NugetsManager.App": {
+      "commandName": "Project",
+      "launchBrowser": false
+    }
+  }
+}

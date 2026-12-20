@@ -1,12 +1,36 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <Version>1.0.2.1</Version>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+
+  <!-- WebView2 ships both desktop adapters. Only WinForms is used here. -->
+  <Target Name="RemoveWebViewWpfAdapter" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+  <!-- WinExe skips the SDK's Exe-only Blazor script target. Embed the matching SDK asset. -->
+  <Target Name="EmbedDesktopBlazorScript" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <EmbeddedResource Include="$(BlazorFrameworkStaticWebAssetRoot)\blazor.web.js" LogicalName="blazor.web.js" />
+    </ItemGroup>
+  </Target>
+  <PropertyGroup Condition="'$(DesktopSmoke)' == 'true'">
+    <StartupObject>NugetsManager.App.DesktopSmoke</StartupObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DesktopSmoke)' == 'true'">
+    <Compile Include="../Tests/DesktopSmoke.cs" />
+  </ItemGroup>
 </Project>

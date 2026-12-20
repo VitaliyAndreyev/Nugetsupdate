@@ -1,0 +1,207 @@
+@inject MainViewModel Vm
+@inject IFilePicker Picker
+
+<header inert="@(settings || targets)">
+    <button class="primary" disabled="@Vm.IsBusy" @onclick="() => Browse(true)">Open solution</button>
+    <span class="path" title="@Vm.SolutionPath">@(Vm.SolutionPath.Length == 0 ? "No solution selected" : Vm.SolutionPath)</span>
+    Current version <strong>@Vm.SolutionVersion</strong>
+    <button disabled="@Vm.IsBusy" @onclick="() => Show(true)">Settings</button>
+</header>
+
+<main inert="@(settings || targets)">
+    <section class="work">
+        <div class="panes">
+            <section class="projects">
+                <h2>Solution projects <small>@Vm.Projects.Count</small></h2>
+                @foreach (var project in Vm.ProjectTree)
+                {
+                    <button class="@(Vm.SelectedProject == project ? "active" : "")" title="@project.Path"
+                            @onclick="() => Vm.SelectedProject = project">
+                        <span>@project.DisplayName</span>
+                        <small class="@project.WorkflowStatus">@project.WorkflowStatus</small>
+                    </button>
+                }
+            </section>
+            <section class="grid">
+                <h2>NuGet updates · @Vm.SelectedProject?.Name</h2>
+                @if (Vm.PackageUpdates.Count == 0)
+                {
+                    <div class="empty">@(Vm.IsBusy ? Vm.Status : Vm.Projects.Count == 0 ? "Open a solution to view its projects." : "No packages to display. Check updates to scan the solution.")</div>
+                }
+                else
+                {
+                    <table>
+                        <thead><tr><th>Use</th><th>Project</th><th>Package</th><th>Current</th><th>Latest</th><th>Target</th></tr></thead>
+                        <tbody>
+                        @foreach (var row in Vm.PackageUpdates)
+                        {
+                            <tr @key="row">
+                                <td><input aria-label="Use @row.PackageName" type="checkbox" disabled="@(Vm.IsBusy || !row.CanApply)" @bind="row.IsSelected" /></td>
+                                <td>@row.ProjectName</td><td>@row.PackageName</td><td>@row.CurrentVersion</td><td>@row.LatestVersion</td>
+                                <td><select aria-label="Target for @row.PackageName" disabled="@(Vm.IsBusy || !row.CanApply)" @bind="row.TargetVersion">
+                                    @foreach (var version in row.AvailableVersions) { <option>@version</option> }
+                                </select></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                }
+            </section>
+        </div>
+        <section class="actions">
+            <div>
+                @ActionButton("Check updates", Vm.CheckUpdatesCommand, true)
+                <button disabled="@Vm.IsBusy" @onclick="() => Show(false)">Package targets…</button>
+                @ActionButton("Use all", Vm.SelectAllPackageUpdatesCommand)
+                @ActionButton("Clear use", Vm.ClearAllPackageUpdatesCommand)
+            </div>
+            <div>
+                <b>Solution update</b>
+                @ActionButton("Apply versions", Vm.ApplyUpdatesCommand, true)
+                @ActionButton("Build", Vm.BuildCommand)
+                <label for="version">Version</label>
+                <input id="version" disabled="@Vm.IsBusy" @bind="Vm.NewVersion" @bind:event="oninput" />
+                @ActionButton("Set version", Vm.SetSolutionVersionCommand)
+            </div>
+            <div>
+                <b>Git release</b>
+                <input aria-label="Commit message" placeholder="Commit message" disabled="@Vm.IsBusy" @bind="Vm.CommitMessage" @bind:event="oninput" />
+                @ActionButton("Commit & push", Vm.CommitCommand)
+                <input aria-label="Tag pattern" title="@Vm.ResolvedTagName" disabled="@Vm.IsBusy" @bind="Vm.TagPattern" @bind:event="oninput" />
+                <span>@Vm.ResolvedTagName</span>
+                @ActionButton("Create tag & push", Vm.CreateTagCommand)
+            </div>
+        </section>
+    </section>
+    <aside>
+        <h2>Workflow log @if (Vm.IsBusy) { <progress></progress> }</h2>
+        <pre id="log">@Vm.WorkflowLog</pre>
+    </aside>
+</main>
+<footer>@Vm.Status</footer>
+
+@if (settings || targets)
+{
+    <div class="shade" @onkeydown="HandleKey">
+        <section role="dialog" aria-modal="true" class="modal">
+            @if (settings)
+            {
+                <h2>Settings</h2>
+                <div class="row"><label for="msbuild">MSBuild.exe</label>
+                    <input id="msbuild" @bind="Vm.MSBuildPath" @bind:event="oninput" />
+                    <button @onclick="() => Browse(false)">Browse</button>
+                </div>
+                <h3>NuGet sources</h3>
+                <div class="sources">
+                    @foreach (var source in Vm.NuGetSources)
+                    {
+                        <input @key="source" aria-label="Source URL" placeholder="Source URL" @bind="source.Source" @bind:event="oninput" />
+                    }
+                </div>
+                <div class="row">
+                    @ActionButton("Add source", Vm.AddNuGetSourceCommand)
+                    @ActionButton("Remove empty", Vm.RemoveEmptyNuGetSourcesCommand)
+                    @ActionButton("Save", Vm.SaveNuGetSourcesCommand, true, true)
+                    <button @onclick="Close">Close</button>
+                </div>
+            }
+            else
+            {
+                <h2>Package targets for the entire solution</h2>
+                <p>Each selected version applies to every project referencing that package.</p>
+                <div class="row">
+                    <select aria-label="Match" @bind="Vm.PackageGroupMatchMode">
+                        @foreach (var mode in Vm.PackageGroupMatchModes) { <option>@mode</option> }
+                    </select>
+                    <input aria-label="Pattern" placeholder="Package pattern" @bind="Vm.PackageGroupPattern" @bind:event="oninput" />
+                    <select aria-label="Group target" @bind="Vm.PackageGroupTargetVersion">
+                        @foreach (var version in Vm.PackageGroupAvailableVersions) { <option>@version</option> }
+                    </select>
+                    @ActionButton("Set group target", Vm.ApplyPackageGroupTargetCommand)
+                </div>
+                <p>@Vm.PackageGroupMatchSummary</p>
+                <div class="grid">
+                    <table>
+                        <thead><tr><th>Use</th><th>Package</th><th>Projects</th><th>Current</th><th>Target</th></tr></thead>
+                        <tbody>
+                        @foreach (var item in Vm.FilteredTargets)
+                        {
+                            <tr @key="item">
+                                <td><input aria-label="Use @item.PackageName" type="checkbox" @bind="item.IsSelected" /></td>
+                                <td>@item.PackageName</td><td title="@item.ProjectNames">@item.ProjectCount</td><td>@item.CurrentVersions</td>
+                                <td><select aria-label="Target for @item.PackageName" @bind="item.TargetVersion">
+                                    @foreach (var version in item.AvailableVersions) { <option>@version</option> }
+                                </select></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="row">
+                    @ActionButton("Latest for all", Vm.SelectLatestPackageTargetsCommand)
+                    @ActionButton("Clear selection", Vm.ClearPackageTargetsCommand)
+                    @ActionButton("Apply targets", Vm.ApplyPackageTargetsCommand, true, true)
+                    <button @onclick="Close">Close</button>
+                </div>
+            }
+        </section>
+    </div>
+}
+@if (error != null)
+{
+    <div role="alert">@error <button @onclick="() => error = null">Dismiss</button></div>
+}
+
+@code {
+    private bool settings, targets;
+    private string? error;
+
+    private void Show(bool configuration)
+    {
+        settings = configuration;
+        targets = !configuration;
+    }
+
+    private void HandleKey(KeyboardEventArgs e) { if (e.Key == "Escape") Close(); }
+
+    private void Close() => settings = targets = false;
+
+    private void ProjectChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == "WorkflowStatus") StateHasChanged();
+    }
+
+    private async Task Browse(bool solution)
+    {
+        try
+        {
+            if (await Picker.PickAsync(solution) is not string path) return;
+            if (solution)
+            {
+                foreach (var project in Vm.Projects) project.PropertyChanged -= ProjectChanged;
+                Vm.LoadSolution(path);
+                foreach (var project in Vm.Projects) project.PropertyChanged += ProjectChanged;
+            }
+            else Vm.MSBuildPath = path;
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    private RenderFragment ActionButton(string label, ICommand command, bool primary = false, bool close = false) =>
+        @<button class="@(primary ? "primary" : "")" disabled="@(!command.CanExecute(null))"
+                 @onclick="() => Run(command, close)">@label</button>;
+
+    private async Task Run(ICommand command, bool close)
+    {
+        if (!command.CanExecute(null)) return;
+        try
+        {
+            if (command is AsyncRelayCommand operation)
+                await operation.ExecuteAsync(null);
+            else
+                command.Execute(null);
+            if (close) Close();
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+}
